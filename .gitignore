@@ -4,3 +4,6 @@ dist/
 .astro/
 .DS_Store
 .env
+.tracker-src/
+# Built in CI from the private tracker repo; never commit.
+public/policy-tracker/tracker.enc.json
