@@ -1,10 +1,13 @@
-# Publishes the site to GitHub Pages every time a change lands on the main branch.
+# Publishes the site to GitHub Pages every time a change lands on the main branch,
+# and once a day so the Policy Tracker page picks up the day's LegiScan sync.
 # You can also run it by hand from the repo's Actions tab ("Run workflow").
 name: Deploy site
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "30 21 * * *" # daily, 4:30pm ET (after the tracker's daily sync lands)
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Pull the latest Policy Tracker
+        env:
+          TRACKER_TOKEN: ${{ secrets.TRACKER_TOKEN }}
+          TRACKER_USERNAME: ${{ secrets.TRACKER_USERNAME }}
+          TRACKER_PASSWORD: ${{ secrets.TRACKER_PASSWORD }}
+        run: scripts/pull-tracker.sh
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

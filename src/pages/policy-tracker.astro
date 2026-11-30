@@ -1,27 +1,188 @@
 ---
 import Base from '../layouts/Base.astro';
 ---
-<Base title="Policy Tracker">
-  <h1>New England Policy Tracker</h1>
-  <p>
-    [Placeholder: a short description of the tracker. It follows conservation,
-    forest, and farmland legislation across the New England states, and is run
-    for Wildlands, Woodlands, Farmlands &amp; Communities (WWF&amp;C).]
-  </p>
-
+<Base title="Policy Tracker" description="New England Policy Tracker (draft, for internal review).">
   <!--
-    ===== AIRTABLE EMBED GOES HERE =====
-    When the public Airtable view is ready, delete the <div class="placeholder">
-    block below and paste Airtable's embed code in its place. It will look
-    something like this:
-
-    <iframe class="airtable-embed"
-      src="https://airtable.com/embed/YOUR-SHARE-ID"
-      frameborder="0" width="100%" height="700"
-      style="background: transparent; border: 1px solid #ccc;"></iframe>
+    The tracker is published only as an encrypted file (tracker.enc.json), built
+    each day by scripts/pull-tracker.sh from the private "tracker" repo. This page
+    asks for the login, decrypts the tracker in the browser, and shows it below.
+    The username and password are repo secrets; they are never stored in this repo.
   -->
-  <div class="placeholder" id="tracker-embed">
-    Live tracker coming soon.
-    <br />(Airtable dashboard will be embedded here.)
-  </div>
+  <h1 id="tracker-title">New England Policy Tracker</h1>
+  <p class="draft-note" id="tracker-draft">DRAFT TOOL. FOR INTERNAL REVIEW.</p>
+
+  <form id="tracker-login" class="tracker-login" autocomplete="on">
+    <p class="muted">Sign in to view the tracker.</p>
+    <label>Username
+      <input id="tracker-user" name="username" type="text" autocomplete="username" required />
+    </label>
+    <label>Password
+      <input id="tracker-pass" name="password" type="password" autocomplete="current-password" required />
+    </label>
+    <button type="submit" id="tracker-submit">Sign in</button>
+    <p id="tracker-msg" class="meta" role="status" aria-live="polite"></p>
+  </form>
+
+  <iframe id="tracker-frame" class="tracker-frame" title="New England Policy Tracker" hidden></iframe>
+
+  <script is:inline>
+    (function () {
+      var KEEP = 'tracker-key';
+      var form = document.getElementById('tracker-login');
+      var msg = document.getElementById('tracker-msg');
+      var btn = document.getElementById('tracker-submit');
+      var frame = document.getElementById('tracker-frame');
+      var enc = new TextEncoder();
+      var bundle = null;
+
+      function b64(s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+      function say(t) { msg.textContent = t; }
+
+      function load() {
+        if (bundle) return Promise.resolve(bundle);
+        return fetch('/policy-tracker/tracker.enc.json', { cache: 'no-cache' }).then(function (r) {
+          if (!r.ok) throw new Error('missing');
+          return r.json();
+        }).then(function (b) { bundle = b; return b; });
+      }
+
+      function keyFromLogin(b, user, pass) {
+        return crypto.subtle.importKey('raw', enc.encode(user + '\n' + pass), 'PBKDF2', false, ['deriveKey'])
+          .then(function (base) {
+            return crypto.subtle.deriveKey(
+              { name: 'PBKDF2', salt: b64(b.salt), iterations: b.iterations, hash: 'SHA-256' },
+              base, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+          });
+      }
+
+      function open(b, key) {
+        return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(b.iv) }, key, b64(b.data)).then(function (buf) {
+          var stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return new Response(stream).text();
+        });
+      }
+
+      function show(html) {
+        // The tracker shows its own title and draft label once it opens.
+        form.hidden = true;
+        document.getElementById('tracker-title').hidden = true;
+        document.getElementById('tracker-draft').hidden = true;
+        frame.hidden = false;
+        // A blob address (not srcdoc) so the tracker's in-page links like #past-watch work.
+        frame.src = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      }
+
+      // Fit the tracker's height to its content so the page scrolls as one,
+      // and let it sit on this site's background and margins.
+      function fit() {
+        try {
+          var body = frame.contentDocument && frame.contentDocument.body;
+          if (body) frame.style.height = Math.ceil(body.getBoundingClientRect().height) + 'px';
+        } catch (e) {}
+      }
+      frame.addEventListener('load', function () {
+        try {
+          var doc = frame.contentDocument;
+          var style = doc.createElement('style');
+          style.textContent = 'body{background:transparent;padding-left:0;padding-right:0}.wrap{padding-block:0 24px}';
+          doc.head.appendChild(style);
+          if ('ResizeObserver' in window) new ResizeObserver(fit).observe(doc.body);
+          fit();
+        } catch (e) {}
+      });
+
+      // Stay signed in for this browser tab.
+      try {
+        var kept = sessionStorage.getItem(KEEP);
+        if (kept) {
+          load().then(function (b) {
+            return crypto.subtle.importKey('raw', b64(kept), 'AES-GCM', false, ['decrypt'])
+              .then(function (key) { return open(b, key); });
+          }).then(show).catch(function () { try { sessionStorage.removeItem(KEEP); } catch (e) {} });
+        }
+      } catch (e) {}
+
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var user = document.getElementById('tracker-user').value.trim();
+        var pass = document.getElementById('tracker-pass').value;
+        btn.disabled = true;
+        say('Checking…');
+        var b;
+        load().then(function (x) { b = x; return keyFromLogin(b, user, pass); }).then(function (key) {
+          return open(b, key).then(function (html) {
+            crypto.subtle.exportKey('raw', key).then(function (raw) {
+              try { sessionStorage.setItem(KEEP, btoa(String.fromCharCode.apply(null, new Uint8Array(raw)))); } catch (e) {}
+            });
+            say('');
+            show(html);
+          }, function () { throw new Error('login'); });
+        }).catch(function (e) {
+          say(e && e.message === 'missing'
+            ? 'The tracker isn’t available right now. Please try again later.'
+            : 'That username and password didn’t work.');
+        }).then(function () { btn.disabled = false; });
+      });
+    })();
+  </script>
 </Base>
+
+<style>
+  .draft-note {
+    display: inline-block;
+    margin: 0 0 1.5rem;
+    padding: 0.3rem 0.75rem;
+    border: 2px solid var(--link);
+    color: var(--link);
+    font-size: 0.875rem;
+    letter-spacing: 0.08em;
+  }
+  .tracker-login {
+    display: grid;
+    gap: 0.75rem;
+    max-width: 20rem;
+  }
+  .tracker-login p { margin: 0; }
+  .tracker-login label {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.95rem;
+  }
+  .tracker-login input {
+    font: inherit;
+    padding: 0.45rem 0.6rem;
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+  }
+  .tracker-login input:focus-visible,
+  .tracker-login button:focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+  .tracker-login button {
+    justify-self: start;
+    font: inherit;
+    padding: 0.4rem 1.1rem;
+    color: var(--paper);
+    background: var(--ink);
+    border: 0;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .tracker-login button:disabled { opacity: 0.6; cursor: progress; }
+  /* Let the tracker run wider than the site's reading column. */
+  .tracker-frame {
+    display: block;
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(70rem, calc(100vw - 2rem));
+    max-width: none;
+    height: 85vh;
+    border: 0;
+    background: transparent;
+  }
+  .tracker-frame[hidden], .draft-note[hidden], .tracker-login[hidden] { display: none; }
+</style>
