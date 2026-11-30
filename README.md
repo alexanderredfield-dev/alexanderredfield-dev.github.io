@@ -31,7 +31,7 @@ github.com in your browser.
 | Consulting page | `src/pages/consulting.astro` |
 | Community Action page | `src/pages/community-action.astro` |
 | Contact page | `src/pages/contact.astro` |
-| Policy Tracker page | `src/pages/policy-tracker.astro` |
+| Policy Tracker page | `src/pages/policy-tracker.astro` (sign-in and encrypted tracker; see "Policy Tracker" below) |
 | Menu, header, footer | `src/layouts/Base.astro` (menu labels are listed near the top) |
 | Seedling and contour-line drawings | `src/components/` |
 | Colors and fonts | `src/styles/global.css` |
@@ -136,3 +136,26 @@ No DNS settings have been changed. When it's time, the change at Namecheap must
 email records (the **MX** records, plus the email-related TXT records such as SPF,
 DKIM, and DMARC) exactly as they are. Then update `site` in `astro.config.mjs` to
 `https://redfield.land`.
+
+## Policy Tracker
+
+The Policy Tracker page is a draft for internal review, behind a username and password.
+
+The dashboard comes from the private `tracker` repo. This repo never holds a readable
+copy: every day at 4:30pm ET, and on every change to `main`, the publishing robot runs
+`scripts/pull-tracker.sh`. It copies the latest dashboard and bill data from `tracker`
+(dropping the internal partner watch lists), adds the "DRAFT TOOL. FOR INTERNAL REVIEW."
+label, and `scripts/encrypt-tracker.mjs` encrypts the result with a key made from the
+login. Only the encrypted file (`/policy-tracker/tracker.enc.json`) is published; the
+page decrypts it in the visitor's browser once they sign in.
+
+It needs three repo secrets (Settings → Secrets and variables → Actions):
+
+| Secret | What it is |
+|---|---|
+| `TRACKER_TOKEN` | A fine-grained GitHub token with read-only **Contents** access to the `tracker` repo |
+| `TRACKER_USERNAME` | The tracker login's username |
+| `TRACKER_PASSWORD` | The tracker login's password |
+
+To change the login, change the two secrets and run "Deploy site" from the Actions tab.
+Without the secrets, the page shows the sign-in form but says the tracker isn't available.
